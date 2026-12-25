@@ -3,13 +3,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Udhaar Khata</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#17694a">
+<meta name="theme-color" content="#0b0718">
 <meta name="claude:search" content="A shop credit ledger in Roman Urdu. Keep customer accounts, add udhaar purchases and payments, search, and see monthly balances. Works like a digital khata register behind a PIN.">
 <style>
-:root{--bg:#f6f5f1;--card:#fff;--tx:#1c211e;--mu:#667069;--ln:#dcded8;--ac:#17694a;--bad:#b3362b;color-scheme:light}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121513;--card:#1c211e;--tx:#eef1ee;--mu:#9aa59d;--ln:#333a35;--ac:#4cc192;--bad:#ff8a7e;color-scheme:dark}}
-:root[data-theme=dark]{--bg:#121513;--card:#1c211e;--tx:#eef1ee;--mu:#9aa59d;--ln:#333a35;--ac:#4cc192;--bad:#ff8a7e;color-scheme:dark}
-:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+:root{--bg:#0b0718;--card:#161029;--tx:#fff;--mu:#b9acd9;--ln:#3d2d6b;--ac:#8b3df5;--bad:#ff9ccc;color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
 *{box-sizing:inherit}
 body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
 main{max-width:640px;margin:auto;padding:16px}
@@ -24,6 +21,13 @@ h1,h2{margin:8px 0}
 .brand{display:flex;gap:12px;align-items:center;border-bottom:3px solid #d39b2a;padding-bottom:10px;margin-bottom:8px}
 .brand b{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:14px;background:var(--ac);color:var(--bg);font-size:28px}
 .brand small{display:block;color:var(--mu)}
+html{background:var(--bg)}
+body{min-height:100vh;background:radial-gradient(circle at 100% 0,#4a1a6b 0,transparent 45%),radial-gradient(circle at 0 50%,#231468 0,transparent 45%),var(--bg);background-attachment:fixed}
+button{background:linear-gradient(90deg,#6a2cf5,#b23cf0);color:#fff}
+.brand{border-color:#b23cf0}.brand b{background:linear-gradient(135deg,#6a2cf5,#ff7ab6);color:#fff}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) 64px 92px;gap:6px}
+.big{display:block;text-align:center;margin:14px 0;color:var(--mu)}.big b{display:block;font-size:38px;color:#fff}
 </style>
 <main id="m">Load ho raha hai…</main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -85,33 +89,64 @@ function login(){
 async function backup(){
   try{
     const out=[];
-    for(const c of custs){const e=await db.collection(base+'/customers/'+c.id+'/e').get({source:'server'});out.push({...c,entries:e.docs.map(d=>d.data())})}
-    const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'})),download:'udhaar-backup-'+today()+'.json'});
-    a.click();
+    for(const c of custs){const e=await db.collection(base+'/customers/'+c.id+'/e').get({source:'server'});out.push({...c,entries:e.docs.map(d=>({id:d.id,...d.data()}))})}
+    el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'})),download:'udhaar-backup-'+today()+'.json'}).click();
   }catch{fail()}
 }
+function restore(){
+  cur='restore';msg.textContent='';
+  const f=inp('',{type:'file',accept:'.json,application/json'});
+  const go=btn('Data wapas laayein',async()=>{
+    if(!f.files[0])return msg.textContent='Pehle backup file chunein';
+    if(go.textContent!=='Pakka? Dobara dabayein')return go.textContent='Pakka? Dobara dabayein';
+    go.disabled=true;msg.textContent='Data aa raha hai…';
+    try{
+      const data=JSON.parse(await f.files[0].text());
+      if(!Array.isArray(data)||!data.every(c=>/^c\d+$/.test(c.id)&&Array.isArray(c.entries)))throw 0;
+      for(const{id,entries,...c}of data){
+        const col=db.collection(base+'/customers/'+id+'/e');
+        const empty=(await col.get({source:'server'})).empty;
+        let n=0;
+        for(const{id:eid,...e}of entries){n++;if(eid||empty)await col.doc(eid||'r'+n).set(e)}
+        const all=await col.get({source:'server'});
+        await db.doc(base+'/customers/'+id).set({...c,bal:total(all.docs.map(d=>d.data()))});
+      }
+      home();
+    }catch{go.disabled=false;msg.textContent='Nahi hua. Sahi backup file aur internet check karein.'}
+  });
+  show(el('h2',{textContent:'Backup wapas laayein'}),el('p',{textContent:'Backup wali .json file chunein. Us mein maujood khate purani tafseel par aa jayein ge.'}),f,go,btn('Wapas',home,'s'),msg);
+}
+const total=a=>Math.round(a.reduce((t,e)=>t+(e.t==='u'?e.a:-e.a),0)*100)/100;
+const wa=(c,text)=>{
+  let n=(c.phone||'').replace(/\D/g,'');
+  if(n.startsWith('00'))n=n.slice(2);else if(n.startsWith('0'))n='92'+n.slice(1);
+  if(n.length<11)return msg.textContent='"Khata badlein" mein sahi phone number likhein';
+  window.open('https://wa.me/'+n+'?text='+encodeURIComponent(text),'_blank');
+};
 
 function home(){
   cur=null;msg.textContent='';
-  const q=inp('Talash: naam, khata ya card number'),list=el('div');
+  const q=inp('Talash: khata number ya card number'),list=el('div');
   const draw=()=>{
     const s=q.value.toLowerCase();
-    const f=custs.filter(c=>[c.name,c.khata,c.card].join(' ').toLowerCase().includes(s));
+    const k=c=>String(c.khata).toLowerCase(),x=s.trim();
+    const f=custs.filter(c=>!x||k(c).startsWith(x)||(x.length>=3&&(c.card||'').toLowerCase().includes(x)))
+      .sort((a,b)=>(k(b)===x)-(k(a)===x)||k(a).localeCompare(k(b),undefined,{numeric:true}));
     list.replaceChildren(...f.map(c=>el('div',{className:'r',onclick:()=>account(c.id)},
-      el('div',{},c.name,el('small',{textContent:'Khata '+c.khata+' · Card '+(c.card||'-')})),
+      el('div',{},c.name,el('small',{textContent:'Khata '+c.khata+' · Card '+(c.card||'-')+(c.incharge?' · Zamanat: '+c.incharge:'')})),
       el('span',{className:'due',textContent:rs(c.bal||0)}))));
     if(!f.length)list.textContent=loaded?'Koi khata nahi mila.':'Load ho raha hai…';
   };
   q.oninput=draw;
   show(head(),
-    el('div',{className:'r'},'Kul baqaya',el('span',{className:'due',textContent:rs(custs.reduce((t,c)=>t+(c.bal||0),0))})),
-    btn('+ Naya khata',()=>form()),q,list,btn('Dukaan ka naam',rename,'s'),btn('Devices',()=>gate(true).catch(fail),'s'),btn('Backup download',backup,'s'),btn('Lock',lock,'s'),msg);
+    el('div',{className:'big'},'Kul baqaya',el('b',{textContent:rs(custs.reduce((t,c)=>t+(c.bal||0),0))})),
+    btn('+ Naya khata',()=>form()),q,list,el('div',{className:'g'},btn('Backup download',backup,'s'),btn('Backup wapas',restore,'s'),btn('Dukaan ka naam',rename,'s'),btn('Devices',()=>gate(true).catch(fail),'s')),btn('Lock',lock,'s'),msg);
   draw();home.draw=()=>{if(!q.value)home();else draw()};home.node=q;
 }
 
 function form(c={}){
   cur='form';msg.textContent='';
-  const f=[['khata','Khata number'],['name','Naam'],['card','Company card number'],['cnic','CNIC number'],['phone','Phone (ikhtiyari)']]
+  const f=[['khata','Khata number'],['name','Naam'],['card','Company card number'],['cnic','CNIC number'],['phone','Phone (WhatsApp ke liye)'],['incharge','Zamanat (Incharge ka naam)'],['limit','Udhaar ki had, Rs (khali = koi had nahi)']]
     .map(([k,t])=>inp(t,{name:k,value:c[k]||''}));
   const save=btn('Save',async()=>{
     const d=Object.fromEntries(f.map(i=>[i.name,i.value.trim()]));
@@ -129,16 +164,29 @@ function form(c={}){
 function account(id){
   const c=custs.find(x=>x.id===id);if(!c)return home();
   msg.textContent='';
-  const type=el('select',{},el('option',{value:'u',textContent:'Udhaar saman'}),el('option',{value:'p',textContent:'Raqam wasool'}));
-  const date=inp('',{type:'date',value:today()}),item=inp('Saman / tafseel'),amt=inp('Raqam',{type:'number',inputMode:'decimal'});
+  const type=el('select',{},el('option',{value:'u',textContent:'Udhaar bill'}),el('option',{value:'p',textContent:'Raqam wasool'}));
+  const date=inp('',{type:'date',value:today()}),paid=inp('Wasool raqam',{type:'number',inputMode:'decimal'});
   const month=inp('',{type:'month',value:today().slice(0,7)});
-  const list=el('div',{textContent:'Load ho raha hai…'}),sum=el('div',{className:'r'});
-  let rows=[];
+  const items=el('div'),tot=el('h2'),list=el('div',{textContent:'Load ho raha hai…'}),sum=el('div',{className:'r'}),after=el('div');
+  let rows=[],ready=false,okOver=0;
   const col=db.collection(base+'/customers/'+id+'/e');
-  const sign=e=>e.t==='u'?e.a:-e.a;
-  const total=a=>Math.round(a.reduce((t,e)=>t+sign(e),0)*100)/100;
+  const lines=()=>[...items.children].map(r=>{const[n,q,a]=r.children;return{n:n.value.trim(),q:q.value.trim(),a:Number(a.value),raw:a.value}}).filter(l=>l.n||l.raw);
+  const calc=()=>{tot.textContent='Bill total: '+rs(total(lines().map(l=>({t:'u',a:l.a||0}))));okOver=0};
+  const addRow=()=>items.append(el('div',{className:'it'},inp('Saman'),inp('Tadaad'),inp('Raqam',{type:'number',inputMode:'decimal',oninput:calc})));
+  const reset=()=>{items.replaceChildren();addRow();addRow();addRow();paid.value='';calc()};
+  const more=btn('+ Aur saman',addRow,'s');
+  const toggle=()=>{const u=type.value==='u';items.hidden=more.hidden=tot.hidden=!u;paid.hidden=u};
+  type.onchange=toggle;
+  const txt=e=>e.items?e.items.map(l=>l.n+(l.q?' x '+l.q:'')+' = '+rs(l.a)).join('\n'):(e.i||(e.t==='u'?'Udhaar':'Wasooli'))+' = '+rs(e.a);
+  const head_=()=>'*'+(shop||'Udhaar Khata')+'*\n'+c.name+' (Khata '+c.khata+')\n';
+  const inMonth=()=>rows.filter(e=>e.d.startsWith(month.value)).sort((a,b)=>a.d.localeCompare(b.d));
+  const monthly=()=>{
+    if(!ready)return msg.textContent='Hisab load hone dein';
+    const m=inMonth();
+    wa(c,head_()+'Mahana bill: '+month.value+'\nPichla baqaya: '+rs(total(rows.filter(e=>e.d.slice(0,7)<month.value)))+'\n\n'+m.map(e=>e.d+(e.t==='p'?' (wasool)':'')+'\n'+txt(e)).join('\n')+'\n\nMahine ke aakhir ka baqaya: *'+rs(total(rows.filter(e=>e.d.slice(0,7)<=month.value)))+'*');
+  };
   const draw=()=>{
-    const m=month.value,inM=rows.filter(e=>e.d.startsWith(m)).sort((a,b)=>a.d.localeCompare(b.d));
+    const m=month.value,inM=inMonth();
     sum.replaceChildren(el('div',{},'Pichla baqaya: '+rs(total(rows.filter(e=>e.d.slice(0,7)<m))),
       el('small',{textContent:'Is mahine udhaar: '+rs(total(inM.filter(e=>e.t==='u')))+' · Wasool: '+rs(-total(inM.filter(e=>e.t==='p')))})),
       el('span',{className:'due',textContent:'Kul: '+rs(total(rows))}));
@@ -147,28 +195,44 @@ function account(id){
         if(del.textContent==='✕')return del.textContent='Mitayein?';
         try{await col.doc(e.id).delete()}catch{fail()}
       },'s');
-      return el('div',{className:'r'},el('div',{},e.i||(e.t==='u'?'Udhaar':'Wasooli'),el('small',{textContent:e.d})),
-        el('span',{className:e.t==='u'?'due':'',textContent:(e.t==='u'?'+':'−')+rs(e.a)}),del);
+      const d=el('div',{},txt(e),el('small',{textContent:e.d+(e.t==='p'?' · Wasool':'')}));d.style.whiteSpace='pre-line';
+      return el('div',{className:'r'},d,el('span',{className:'due',textContent:(e.t==='u'?'+':'−')+rs(e.a)}),del);
     }));
     if(!inM.length)list.textContent='Is mahine koi entry nahi.';
   };
-  const add=btn('Entry save karein',async()=>{
-    const a=Number(amt.value);
+  const add=btn('Save karein',async()=>{
+    msg.textContent='';
+    const u=type.value==='u',l=lines();
+    if(u&&(!l.length||l.some(x=>!x.n||!(x.a>0))))return msg.textContent='Har line mein saman aur sahi raqam likhein';
+    const a=u?total(l.map(x=>({t:'u',a:x.a}))):Number(paid.value);
     if(!(a>0)||!date.value)return msg.textContent='Tareekh aur sahi raqam likhein';
+    const limit=Number(c.limit);
+    if(u&&limit>0&&!okOver){
+      if(!ready)return msg.textContent='Hisab load hone dein';
+      if(total(rows)+a>limit){okOver=1;return msg.textContent='Udhaar ki had '+rs(limit)+' se zyada ho raha hai. Phir bhi save karna ho to dobara dabayein.'}
+    }
+    const e={t:type.value,d:date.value,a,i:''};
+    if(u)e.items=l.map(({n,q,a})=>({n,q,a}));
     add.disabled=true;
-    try{await col.doc('e'+Date.now()).set({t:type.value,d:date.value,i:item.value.trim(),a});amt.value=item.value='';msg.textContent=''}
-    catch{fail()}
+    try{
+      const before=total(rows);
+      await col.doc('e'+Date.now()).set(e);
+      const text=head_()+e.d+'\n'+(u?'':'Raqam wasool\n')+txt(e)+(u?'\nBill total: '+rs(a):'')+(ready?'\nKul baqaya: *'+rs(Math.round((before+(u?a:-a))*100)/100)+'*':'');
+      reset();msg.textContent='';
+      after.replaceChildren(btn('Ye bill WhatsApp par bhejein',()=>wa(c,text),'s'));
+    }catch{fail()}
     add.disabled=false;
   });
   month.onchange=draw;
+  reset();toggle();
   show(btn('← Sab khate',home,'s'),el('h2',{textContent:c.name}),
-    el('small',{textContent:['Khata '+c.khata,'Card '+(c.card||'-'),'CNIC '+(c.cnic||'-'),c.phone].filter(Boolean).join(' · ')}),
-    sum,type,date,item,amt,add,msg,month,list,btn('Khata badlein',()=>form(custs.find(x=>x.id===id)),'s'));
+    el('small',{textContent:['Khata '+c.khata,'Card '+(c.card||'-'),'CNIC '+(c.cnic||'-'),c.phone,c.incharge&&'Zamanat: '+c.incharge,c.limit&&'Had: Rs '+c.limit].filter(Boolean).join(' · ')}),
+    sum,type,date,items,more,tot,paid,add,msg,after,month,btn('Mahana bill WhatsApp par',monthly,'s'),list,btn('Khata badlein',()=>form(custs.find(x=>x.id===id)),'s'));
   cur=id;
-  stop=col.onSnapshot(s=>{
-    rows=s.docs.map(d=>({id:d.id,...d.data()}));draw();
+  stop=col.onSnapshot({includeMetadataChanges:true},q=>{
+    rows=q.docs.map(d=>({id:d.id,...d.data()}));if(!q.metadata.fromCache)ready=true;draw();
     const now=custs.find(x=>x.id===id),b=total(rows);
-    if(!s.metadata.fromCache&&now&&now.bal!==b){const{id:_,...d}=now;db.doc(base+'/customers/'+id).set({...d,bal:b}).catch(fail)}
+    if(!q.metadata.fromCache&&!q.metadata.hasPendingWrites&&now&&now.bal!==b){const{id:_,...d}=now;db.doc(base+'/customers/'+id).set({...d,bal:b}).catch(fail)}
   },fail);
 }
 
