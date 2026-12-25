@@ -1,0 +1,191 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Udhaar Khata</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#17694a">
+<meta name="claude:search" content="A shop credit ledger in Roman Urdu. Keep customer accounts, add udhaar purchases and payments, search, and see monthly balances. Works like a digital khata register behind a PIN.">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--tx:#1c211e;--mu:#667069;--ln:#dcded8;--ac:#17694a;--bad:#b3362b;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121513;--card:#1c211e;--tx:#eef1ee;--mu:#9aa59d;--ln:#333a35;--ac:#4cc192;--bad:#ff8a7e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121513;--card:#1c211e;--tx:#eef1ee;--mu:#9aa59d;--ln:#333a35;--ac:#4cc192;--bad:#ff8a7e;color-scheme:dark}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+input,select,button{font:inherit;width:100%;padding:11px;margin:4px 0;border-radius:10px;border:1px solid var(--ln);background:var(--card);color:var(--tx)}
+button{background:var(--ac);color:var(--bg);border:0;font-weight:600}
+button.s{background:var(--card);color:var(--tx);border:1px solid var(--ln)}
+.r{display:flex;justify-content:space-between;gap:10px;align-items:center;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
+.r small{display:block;color:var(--mu)}
+.r button{width:auto}
+.due{color:var(--bad);font-weight:700;white-space:nowrap}
+h1,h2{margin:8px 0}
+.brand{display:flex;gap:12px;align-items:center;border-bottom:3px solid #d39b2a;padding-bottom:10px;margin-bottom:8px}
+.brand b{display:grid;place-items:center;flex:none;width:52px;height:52px;border-radius:14px;background:var(--ac);color:var(--bg);font-size:28px}
+.brand small{display:block;color:var(--mu)}
+</style>
+<main id="m">Load ho raha hai…</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+firebase.initializeApp({apiKey:"AIzaSyB1CoXfnsHu1zxPOyaOTk65rurLiRrf02A",authDomain:"udhaar-khata-a6bc5.firebaseapp.com",projectId:"udhaar-khata-a6bc5",storageBucket:"udhaar-khata-a6bc5.firebasestorage.app",messagingSenderId:"708054084705",appId:"1:708054084705:web:13540905268f0b1c208e20"});
+const auth=firebase.auth();
+const M=document.getElementById('m');
+let shop='',unwatch,unsub,db,base,custs=[],loaded=false,stop=null,cur=null;
+const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k);return e};
+const inp=(ph,o={})=>el('input',{placeholder:ph,...o});
+const btn=(t,f,c='')=>el('button',{textContent:t,onclick:f,className:c});
+const rs=n=>'Rs '+n.toLocaleString('en-PK');
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const show=(...k)=>{if(stop){stop();stop=null}M.replaceChildren(...k)};
+const msg=el('p',{className:'due'});
+const fail=()=>{msg.textContent='Save ya load nahi hua. Internet check karke dobara koshish karein.'};
+const head=()=>el('div',{className:'brand'},el('b',{textContent:(shop||'U')[0].toUpperCase()}),el('div',{},el('h1',{textContent:shop||'Udhaar Khata'}),el('small',{textContent:'Hisab saaf, bharosa pakka'})));
+const rename=()=>{
+  const n=inp('Dukaan ka naam',{value:shop,maxLength:40});
+  show(el('h2',{textContent:'Dukaan ka naam'}),n,btn('Save',async()=>{try{await db.doc(base+'/meta/brand').set({n:n.value.trim()});shop=n.value.trim();home()}catch{fail()}}),btn('Wapas',home,'s'),msg);
+};
+let mem;
+const myId=()=>{if(mem)return mem;try{mem=localStorage.getItem('dev');if(!mem){mem='d'+crypto.randomUUID();localStorage.setItem('dev',mem)}}catch{mem=mem||'d'+crypto.randomUUID()}return mem};
+const devRef=()=>db.doc(base+'/meta/devices');
+async function devices(){
+  const s=await devRef().get();
+  const list={...(s.exists?s.data().list:{})},me=myId();
+  const full=!list[me]&&Object.keys(list).length>=4;
+  if(!list[me]&&!full){
+    list[me]={n:(/Android|iPhone|iPad/.test(navigator.userAgent)?'Mobile':'Computer')+' · '+today()};
+    await devRef().set({list});
+  }
+  return{list,me,full};
+}
+async function gate(manage){
+  const{list,me,full}=await devices();
+  if(!full&&!unwatch)unwatch=devRef().onSnapshot(s=>{if(!s.metadata.fromCache&&!s.data()?.list?.[me]){unwatch();unwatch=null;lock()}},fail);
+  if(!full&&!manage)return home();
+  cur='dev';msg.textContent='';
+  show(el('h2',{textContent:full?'4 device ki had poori hai':'Devices (zyada se zyada 4)'}),
+    ...Object.entries(list).map(([id,d])=>{
+      const x=btn('Nikalein',async()=>{
+        if(x.textContent==='Nikalein')return x.textContent='Pakka?';
+        try{const l={...list};delete l[id];await devRef().set({list:l});await gate(id!==me&&!full)}catch{fail()}
+      },'s');
+      return el('div',{className:'r'},d.n+(id===me?' (ye device)':''),x);
+    }),btn(full?'Lock':'Wapas',full?lock:home,'s'),msg);
+}
+
+const lock=()=>auth.signOut();
+function login(){
+  msg.textContent='';
+  const m=inp('Email',{type:'email'}),p=inp('Password (kam az kam 6 huroof)',{type:'password'});
+  const go=fn=>async()=>{try{msg.textContent='';await auth[fn](m.value.trim(),p.value)}catch{msg.textContent='Nahi hua. Email, password aur internet check karein.'}};
+  show(head(),m,p,btn('Login',go('signInWithEmailAndPassword')),btn('Naya account banayein',go('createUserWithEmailAndPassword'),'s'),msg);
+}
+async function backup(){
+  try{
+    const out=[];
+    for(const c of custs){const e=await db.collection(base+'/customers/'+c.id+'/e').get({source:'server'});out.push({...c,entries:e.docs.map(d=>d.data())})}
+    const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'})),download:'udhaar-backup-'+today()+'.json'});
+    a.click();
+  }catch{fail()}
+}
+
+function home(){
+  cur=null;msg.textContent='';
+  const q=inp('Talash: naam, khata ya card number'),list=el('div');
+  const draw=()=>{
+    const s=q.value.toLowerCase();
+    const f=custs.filter(c=>[c.name,c.khata,c.card].join(' ').toLowerCase().includes(s));
+    list.replaceChildren(...f.map(c=>el('div',{className:'r',onclick:()=>account(c.id)},
+      el('div',{},c.name,el('small',{textContent:'Khata '+c.khata+' · Card '+(c.card||'-')})),
+      el('span',{className:'due',textContent:rs(c.bal||0)}))));
+    if(!f.length)list.textContent=loaded?'Koi khata nahi mila.':'Load ho raha hai…';
+  };
+  q.oninput=draw;
+  show(head(),
+    el('div',{className:'r'},'Kul baqaya',el('span',{className:'due',textContent:rs(custs.reduce((t,c)=>t+(c.bal||0),0))})),
+    btn('+ Naya khata',()=>form()),q,list,btn('Dukaan ka naam',rename,'s'),btn('Devices',()=>gate(true).catch(fail),'s'),btn('Backup download',backup,'s'),btn('Lock',lock,'s'),msg);
+  draw();home.draw=()=>{if(!q.value)home();else draw()};home.node=q;
+}
+
+function form(c={}){
+  cur='form';msg.textContent='';
+  const f=[['khata','Khata number'],['name','Naam'],['card','Company card number'],['cnic','CNIC number'],['phone','Phone (ikhtiyari)']]
+    .map(([k,t])=>inp(t,{name:k,value:c[k]||''}));
+  const save=btn('Save',async()=>{
+    const d=Object.fromEntries(f.map(i=>[i.name,i.value.trim()]));
+    if(!d.khata||!d.name)return msg.textContent='Khata number aur naam zaroori hain';
+    if(!loaded)return msg.textContent='Khate load hone dein';
+    if(custs.some(x=>x.khata===d.khata&&x.id!==c.id))return msg.textContent='Ye khata number pehle se hai';
+    const id=c.id||'c'+Date.now();
+    save.disabled=true;
+    try{await db.doc(base+'/customers/'+id).set({...d,bal:c.bal||0});c.id?account(id):home()}
+    catch{save.disabled=false;fail()}
+  });
+  show(el('h2',{textContent:c.id?'Khata badlein':'Naya khata'}),...f,save,btn('Wapas',()=>c.id?account(c.id):home(),'s'),msg);
+}
+
+function account(id){
+  const c=custs.find(x=>x.id===id);if(!c)return home();
+  msg.textContent='';
+  const type=el('select',{},el('option',{value:'u',textContent:'Udhaar saman'}),el('option',{value:'p',textContent:'Raqam wasool'}));
+  const date=inp('',{type:'date',value:today()}),item=inp('Saman / tafseel'),amt=inp('Raqam',{type:'number',inputMode:'decimal'});
+  const month=inp('',{type:'month',value:today().slice(0,7)});
+  const list=el('div',{textContent:'Load ho raha hai…'}),sum=el('div',{className:'r'});
+  let rows=[];
+  const col=db.collection(base+'/customers/'+id+'/e');
+  const sign=e=>e.t==='u'?e.a:-e.a;
+  const total=a=>Math.round(a.reduce((t,e)=>t+sign(e),0)*100)/100;
+  const draw=()=>{
+    const m=month.value,inM=rows.filter(e=>e.d.startsWith(m)).sort((a,b)=>a.d.localeCompare(b.d));
+    sum.replaceChildren(el('div',{},'Pichla baqaya: '+rs(total(rows.filter(e=>e.d.slice(0,7)<m))),
+      el('small',{textContent:'Is mahine udhaar: '+rs(total(inM.filter(e=>e.t==='u')))+' · Wasool: '+rs(-total(inM.filter(e=>e.t==='p')))})),
+      el('span',{className:'due',textContent:'Kul: '+rs(total(rows))}));
+    list.replaceChildren(...inM.map(e=>{
+      const del=btn('✕',async()=>{
+        if(del.textContent==='✕')return del.textContent='Mitayein?';
+        try{await col.doc(e.id).delete()}catch{fail()}
+      },'s');
+      return el('div',{className:'r'},el('div',{},e.i||(e.t==='u'?'Udhaar':'Wasooli'),el('small',{textContent:e.d})),
+        el('span',{className:e.t==='u'?'due':'',textContent:(e.t==='u'?'+':'−')+rs(e.a)}),del);
+    }));
+    if(!inM.length)list.textContent='Is mahine koi entry nahi.';
+  };
+  const add=btn('Entry save karein',async()=>{
+    const a=Number(amt.value);
+    if(!(a>0)||!date.value)return msg.textContent='Tareekh aur sahi raqam likhein';
+    add.disabled=true;
+    try{await col.doc('e'+Date.now()).set({t:type.value,d:date.value,i:item.value.trim(),a});amt.value=item.value='';msg.textContent=''}
+    catch{fail()}
+    add.disabled=false;
+  });
+  month.onchange=draw;
+  show(btn('← Sab khate',home,'s'),el('h2',{textContent:c.name}),
+    el('small',{textContent:['Khata '+c.khata,'Card '+(c.card||'-'),'CNIC '+(c.cnic||'-'),c.phone].filter(Boolean).join(' · ')}),
+    sum,type,date,item,amt,add,msg,month,list,btn('Khata badlein',()=>form(custs.find(x=>x.id===id)),'s'));
+  cur=id;
+  stop=col.onSnapshot(s=>{
+    rows=s.docs.map(d=>({id:d.id,...d.data()}));draw();
+    const now=custs.find(x=>x.id===id),b=total(rows);
+    if(!s.metadata.fromCache&&now&&now.bal!==b){const{id:_,...d}=now;db.doc(base+'/customers/'+id).set({...d,bal:b}).catch(fail)}
+  },fail);
+}
+
+db=firebase.firestore();
+auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(()=>auth.onAuthStateChanged(async u=>{
+  unwatch?.();unsub?.();unwatch=unsub=null;custs=[];loaded=false;cur=null;shop='';
+  if(!u)return login();
+  try{
+    base='users/'+u.uid;
+    shop=(await db.doc(base+'/meta/brand').get()).data()?.n||'';
+    unsub=db.collection(base+'/customers').onSnapshot(q=>{
+      custs=q.docs.map(d=>({id:d.id,...d.data()}));
+      if(!q.metadata.fromCache)loaded=true;
+      if(cur===null&&home.node?.isConnected&&document.activeElement!==home.node)home.draw();
+    },fail);
+    await gate();
+  }catch{show(head(),el('p',{textContent:'Load nahi hua. Internet check karein.'}),btn('Lock',lock))}
+}));
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
