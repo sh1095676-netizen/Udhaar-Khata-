@@ -28,6 +28,8 @@ button{background:linear-gradient(90deg,#6a2cf5,#b23cf0);color:#fff}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .it{display:grid;grid-template-columns:minmax(0,1fr) 64px 92px;gap:6px}
 .big{display:block;text-align:center;margin:14px 0;color:var(--mu)}.big b{display:block;font-size:38px;color:#fff}
+html,body{overscroll-behavior-y:none}
+.pw{-webkit-text-security:disc}
 </style>
 <main id="m">Load ho raha hai…</main>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
@@ -82,7 +84,7 @@ async function gate(manage){
 const lock=()=>auth.signOut();
 function login(){
   msg.textContent='';
-  const m=inp('Email',{type:'email'}),p=inp('Password (kam az kam 6 huroof)',{type:'password'});
+  const m=inp('Email',{type:'email',autocomplete:'off'}),p=inp('Password (kam az kam 6 huroof)',{type:'text',className:'pw',autocomplete:'off',autocapitalize:'off',spellcheck:false});
   const go=fn=>async()=>{try{msg.textContent='';await auth[fn](m.value.trim(),p.value)}catch{msg.textContent='Nahi hua. Email, password aur internet check karein.'}};
   show(head(),m,p,btn('Login',go('signInWithEmailAndPassword')),btn('Naya account banayein',go('createUserWithEmailAndPassword'),'s'),msg);
 }
